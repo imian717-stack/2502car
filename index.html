@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>2502車位標記</title>
+  <meta name="description" content="2502 全家人共用的車位標記工具，支援即時地圖、快速地點跳轉、Firebase 同步與 Google 地圖一鍵導航">
+  <meta name="theme-color" content="#BEBAB7">
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#EEF2EF',
+              100: '#D5DFD7',
+              200: '#C0CDC2',
+              300: '#A9B7AA',
+              400: '#839685',
+              500: '#5F7562',
+              600: '#4A5D4D',
+              700: '#38473B',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Leaflet CSS & JS CDN (免 API Key / 完全免費) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <!-- Firebase App & Realtime Database CDN (JS SDK Compat v9) -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      background-color: #BEBAB7;
+      color: #27272a;
+    }
+    #map {
+      height: 100%;
+      width: 100%;
+      z-index: 1;
+    }
+    /* 自訂脈衝鼠尾草綠標記針 (#A9B7AA / #5F7562) */
+    .custom-red-pin {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .custom-red-pin .pin-core {
+      width: 38px;
+      height: 38px;
+      background: #5F7562;
+      border: 3px solid #ffffff;
+      border-radius: 50% 50% 50% 0;
+      transform: rotate(-45deg);
+      box-shadow: 0 4px 14px rgba(95, 117, 98, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .custom-red-pin .pin-icon {
+      transform: rotate(45deg);
+      color: white;
+      font-weight: 900;
+      font-size: 16px;
+    }
+    .custom-red-pin .pin-pulse {
+      position: absolute;
+      width: 22px;
+      height: 10px;
+      background: rgba(169, 183, 170, 0.7);
+      border-radius: 50%;
+      bottom: -4px;
+      left: 8px;
+      animation: pulse-ring 2s infinite ease-out;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.6); opacity: 0.9; }
+      100% { transform: scale(2.2); opacity: 0; }
+    }
+    /* Leaflet popup 客製淺色清水模主題美化 */
+    .leaflet-popup-content-wrapper {
+      background: #ffffff !important;
+      color: #27272a !important;
+      border-radius: 16px !important;
+      padding: 4px !important;
+      border: 1px solid #D4D1CE !important;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15) !important;
+    }
+    .leaflet-popup-tip {
+      background: #ffffff !important;
+    }
+    .leaflet-popup-content {
+      margin: 10px 12px !important;
+      font-size: 13px !important;
+      line-height: 1.5 !important;
+      color: #27272a !important;
+    }
+  </style>
+</head>
+<body class="bg-[#F6F5F4] text-slate-900 flex flex-col h-full overflow-hidden select-none">
+
+  <!-- 頂部導航欄與地點快選 (行動優先) -->
+  <header class="bg-[#FAF9F7]/95 backdrop-blur-md shadow-xs z-20 border-b border-[#E3E0DC] px-3 py-2 sm:px-4 sm:py-2.5 flex-shrink-0">
+    <div class="max-w-4xl mx-auto flex flex-col gap-2">
+      <!-- 標題與即時狀態 -->
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-xl bg-[#5F7562] flex items-center justify-center text-white shadow-md font-bold">
+            🅿️
+          </div>
+          <div>
+            <h1 class="text-base font-black text-slate-800 leading-tight">2502車位標記</h1>
+            <p id="syncStatus" class="text-[11px] text-slate-500 flex items-center gap-1">
+              <span class="w-2 h-2 rounded-full bg-[#5F7562] inline-block animate-pulse"></span>
+              <span>同步就緒</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="btnLocateMe" class="p-2 rounded-xl bg-white hover:bg-[#F4F3F2] border border-[#D4D1CE] text-slate-700 text-xs font-medium flex items-center gap-1 transition" title="我的位置 (GPS)">
+            <svg class="w-4 h-4 text-[#5F7562]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+            <span class="hidden xs:inline">定位</span>
+          </button>
+          <button id="btnOpenConfig" class="p-2 rounded-xl bg-white hover:bg-[#F4F3F2] border border-[#D4D1CE] text-slate-700 transition" title="Firebase 設定">
+            <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 快速前往常用地點下拉選單 -->
+      <div class="flex items-center gap-2">
+        <label for="presetSelect" class="text-xs font-semibold text-slate-700 whitespace-nowrap hidden sm:inline">快速前往:</label>
+        <div class="relative flex-1">
+          <select id="presetSelect" class="w-full appearance-none bg-white hover:bg-[#F5F4F3] text-slate-900 text-xs sm:text-sm font-medium rounded-xl px-3 py-2 pr-8 border border-[#D4D1CE] focus:outline-none focus:ring-2 focus:ring-[#A9B7AA] transition shadow-2xs">
+            <option value="">🎯 快速跳轉至常用停車區 / 現在車子位置...</option>
+            <option value="CURRENT_CAR">🚗 現在車子位置 (聚焦當前車位)</option>
+            <!-- 預設地點將由 JavaScript 自動注入 -->
+          </select>
+          <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 地圖容器與浮動操作按鈕 -->
+  <main class="relative flex-1 w-full h-full bg-[#BEBAB7]">
+    <div id="map"></div>
+
+    <!-- 點擊地圖提示 (無標記時顯示) -->
+    <div id="mapHint" class="absolute top-3 left-1/2 -translate-x-1/2 z-[10] bg-white/95 border border-[#D4D1CE] text-slate-800 text-xs font-bold px-3.5 py-1.5 rounded-full shadow-lg backdrop-blur pointer-events-none transition-opacity duration-300">
+      💡 點擊地圖任意位置即可標記車位
+    </div>
+
+    <!-- 浮動快捷地點滑動欄 (Mobile 快速點擊) -->
+    <div class="absolute top-14 left-2 right-2 z-[10] flex gap-1.5 overflow-x-auto pb-1 scrollbar-none pointer-events-auto" id="quickPills">
+      <!-- 快速晶片按鈕由 JS 產生 -->
+    </div>
+
+    <!-- 底部當前車位資訊卡片 (固定在行動裝置底部) -->
+    <div id="currentSpotCard" class="absolute bottom-4 left-3 right-3 sm:left-auto sm:right-4 sm:w-96 z-[10] bg-white/95 border border-[#D4D1CE] rounded-3xl shadow-2xl p-4 transition-all duration-300 transform translate-y-0 backdrop-blur-md">
+      <div class="flex items-start justify-between gap-2 mb-2">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-xl bg-[#EEF2EF] border border-[#A9B7AA]/50 text-[#3D4F40] flex items-center justify-center font-bold text-sm">
+            🚗
+          </div>
+          <div>
+            <span class="text-[11px] font-bold text-[#5F7562] tracking-wide uppercase">2502 車位通知</span>
+            <h3 id="cardSpotTitle" class="text-base font-bold text-slate-900 leading-tight">讀取中...</h3>
+          </div>
+        </div>
+        <span id="cardTimeBadge" class="text-[10px] font-medium bg-[#F5F4F3] text-slate-700 px-2 py-0.5 rounded-full border border-[#D4D1CE] whitespace-nowrap">
+          --
+        </span>
+      </div>
+
+      <!-- 備註與停放人 -->
+      <div id="cardNoteBox" class="bg-[#F8F7F6] border border-[#E2DFDC] rounded-2xl p-2.5 mb-3 text-xs text-slate-700 space-y-1">
+        <div class="flex items-start gap-1">
+          <span class="text-slate-500 font-semibold">備註:</span>
+          <span id="cardNoteText" class="font-medium text-slate-900 break-all">尚未標記車位</span>
+        </div>
+        <div id="cardParkedByRow" class="flex items-center gap-1 text-[11px] text-slate-600">
+          <span>停放人:</span>
+          <span id="cardParkedByText" class="font-bold text-slate-900">--</span>
+          <span class="mx-1">•</span>
+          <span id="cardExactTimeText">--</span>
+        </div>
+      </div>
+
+      <!-- 操作按鈕組 -->
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btnFocusCurrent" class="w-full py-2.5 px-3 rounded-xl bg-white hover:bg-[#F5F4F3] border border-[#D4D1CE] text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95 shadow-2xs">
+          <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+          聚焦車位
+        </button>
+        <a id="btnNavGoogle" href="#" target="_blank" rel="noopener noreferrer" class="w-full py-2.5 px-3 rounded-xl bg-[#5F7562] hover:bg-[#4E6351] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-[#A9B7AA]/30 transition active:scale-95 text-center">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"></path></svg>
+          Google 導航
+        </a>
+      </div>
+    </div>
+  </main>
+
+  <!-- 輸入備註彈窗 (Modal) -->
+  <div id="saveModal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 hidden transition-opacity">
+    <div class="bg-white border border-[#D4D1CE] w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 animate-in slide-in-from-bottom duration-200">
+      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-xl bg-[#EEF2EF] border border-[#A9B7AA]/50 text-[#3D4F40] flex items-center justify-center text-sm font-bold">📍</span>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">確認標記車位</h3>
+            <p id="modalCoordsText" class="text-xs text-slate-500 font-mono">25.037895, 121.494308</p>
+          </div>
+        </div>
+        <button id="btnCloseModal" class="p-1.5 text-slate-400 hover:text-slate-700 rounded-full hover:bg-[#F5F4F3]">
+          ✕
+        </button>
+      </div>
+
+      <!-- 停放人快捷選擇 (只留 Ray 與 Ellen，Ray 在前) -->
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 mb-1.5">停放人 (點選快速填入):</label>
+        <div class="flex flex-wrap gap-1.5 mb-2">
+          <button type="button" class="person-btn px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#EEF2EF] border border-[#D4D1CE] text-xs text-slate-800 font-bold transition active:scale-95 shadow-2xs" onclick="selectParkedBy('Ray')">👤 Ray</button>
+          <button type="button" class="person-btn px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#EEF2EF] border border-[#D4D1CE] text-xs text-slate-800 font-bold transition active:scale-95 shadow-2xs" onclick="selectParkedBy('Ellen')">👤 Ellen</button>
+        </div>
+        <input type="text" id="inputParkedBy" value="Ray" placeholder="停放人姓名 (如：Ray, Ellen)" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#D4D1CE] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#A9B7AA] text-xs sm:text-sm">
+      </div>
+
+      <!-- 快速標籤點選 -->
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 mb-1.5">快速選擇鄰近區或標籤:</label>
+        <div id="quickTagList" class="flex flex-wrap gap-1.5">
+          <!-- JS 自動填入常用標籤 -->
+        </div>
+      </div>
+
+      <!-- 備註輸入 -->
+      <div>
+        <label for="inputNote" class="block text-xs font-semibold text-slate-700 mb-1">
+          車位詳細備註 (柱號、樓層、車牌或備註):
+        </label>
+        <input type="text" id="inputNote" placeholder="例如：靠內側第 3 格 / 橋下外側" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#D4D1CE] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#A9B7AA] text-xs sm:text-sm">
+      </div>
+
+      <!-- 按鈕 -->
+      <div class="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+        <button id="btnCancelSave" class="py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-100 transition">
+          取消
+        </button>
+        <button id="btnConfirmSave" class="py-2.5 px-4 rounded-xl bg-[#5F7562] hover:bg-[#4E6351] text-white font-bold text-sm shadow-md shadow-[#A9B7AA]/20 transition active:scale-95">
+          💾 儲存並同步
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase 設定彈窗 -->
+  <div id="configModal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+    <div class="bg-white border border-[#D4D1CE] w-full max-w-lg rounded-3xl p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+        <h3 class="font-bold text-slate-900 text-base flex items-center gap-2">
+          <span>⚙️</span> Firebase Realtime Database 設定
+        </h3>
+        <button id="btnCloseConfigModal" class="p-1.5 text-slate-400 hover:text-slate-700 rounded-full hover:bg-[#F5F4F3]">
+          ✕
+        </button>
+      </div>
+
+      <div class="bg-[#EEF2EF] border border-[#A9B7AA]/60 rounded-2xl p-3 text-xs text-[#2A382D] space-y-1">
+        <p class="font-bold text-[#1E2B21]">📝 如何取得 Firebase 設定？</p>
+        <ol class="list-decimal list-inside space-y-0.5 text-slate-700">
+          <li>前往 <a href="https://console.firebase.google.com/" target="_blank" class="underline font-semibold text-[#3D4F40]">Firebase Console</a> 建立免費專案。</li>
+          <li>點擊「建立專案」➜ 左側選單「Build」➜「Realtime Database」➜「建立資料庫」。</li>
+          <li>規則（Rules）填入 `{".read": true, ".write": true}`。</li>
+          <li>到專案設定 ➜ 應用程式 ➜ 複製 `firebaseConfig` 物件並貼在下方。</li>
+        </ol>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">databaseURL (必要)</label>
+          <input type="text" id="cfgDatabaseURL" placeholder="https://your-project-default-rtdb.firebaseio.com" class="w-full px-3 py-2.5 rounded-xl bg-white border border-[#D4D1CE] text-slate-900 text-xs font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">apiKey (必要)</label>
+          <input type="text" id="cfgApiKey" placeholder="AIzaSy..." class="w-full px-3 py-2.5 rounded-xl bg-white border border-[#D4D1CE] text-slate-900 text-xs font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">projectId</label>
+          <input type="text" id="cfgProjectId" placeholder="my-family-parking" class="w-full px-3 py-2.5 rounded-xl bg-white border border-[#D4D1CE] text-slate-900 text-xs font-mono">
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between pt-2 border-t border-slate-200">
+        <button id="btnResetDefaultConfig" class="text-xs text-slate-500 hover:text-red-500 underline">
+          使用本地備用模式 (免設定)
+        </button>
+        <button id="btnSaveConfig" class="py-2.5 px-4 rounded-xl bg-[#5F7562] hover:bg-[#4E6351] text-white font-bold text-xs shadow transition">
+          儲存並重新連線
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 核心 JavaScript 邏輯 -->
+  <script>
+    // ==========================================
+    // 1. 預設常用地點定義 (11 個核心區域座標)
+    // ==========================================
+    const PRESET_LOCATIONS = [
+      { id: 'bridge-outer', name: '橋下外側', lat: 25.037895, lng: 121.494308, desc: '華江橋下外側車道' },
+      { id: 'bridge-inner', name: '橋下內側', lat: 25.037905, lng: 121.494101, desc: '橋下遮雨內側區域' },
+      { id: 'embankment', name: '堤外停車場', lat: 25.039051, lng: 121.495775, desc: '水門河濱堤外停車區' },
+      { id: 'y-fork-right', name: 'Y字路右側', lat: 25.039286, lng: 121.496947, desc: '分岔路右側路緣' },
+      { id: 'y-fork-left', name: 'Y字路左側', lat: 25.039308, lng: 121.496485, desc: '分岔路左側路緣' },
+      { id: 'surface-parking', name: '平面停車場', lat: 25.038650, lng: 121.496809, desc: '平面開放車位' },
+      { id: 'huanhe-south-right', name: '環河南路右側', lat: 25.035159, lng: 121.493945, desc: '環河南路南向右側' },
+      { id: 'huanhe-south-left', name: '環河南路左側', lat: 25.035063, lng: 121.494112, desc: '環河南路左側' },
+      { id: 'yellow-line-zone', name: '黃線區', lat: 25.035593, lng: 121.493326, desc: '特定時段臨停區' },
+      { id: 'paid-parking-1', name: 'Times 和平西路停車場', lat: 25.034498, lng: 121.493043, desc: 'Times 和平西路收費停車場' },
+      { id: 'paid-parking-2', name: '華江橋下雙層停車場', lat: 25.035451, lng: 121.491509, desc: '華江橋下雙層收費停車場' }
+    ];
+
+    // ==========================================
+    // 2. Firebase 設定 (請填入您的 Firebase 專案資訊)
+    // ==========================================
+    let firebaseConfig = {
+      apiKey: "AIzaSyC2B__G16_dLDdQv-yeLl3BAWaSviyazIc",
+      authDomain: "family-parking.firebaseapp.com",
+      databaseURL: "[https://car-8cf88-default-rtdb.firebaseio.com](https://car-8cf88-default-rtdb.firebaseio.com)",
+      projectId: "family-parking",
+      storageBucket: "YOUR_PROJECT_ID.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    // 支援從 localStorage 載入使用者自行填寫的 Firebase Config
+    try {
+      const savedConfig = localStorage.getItem('FAMILY_PARKING_FIREBASE_CONFIG');
+      if (savedConfig) {
+        firebaseConfig = JSON.parse(savedConfig);
+      }
+    } catch(e) {}
+
+    // ==========================================
+    // 3. 狀態變數與 DOM 參照
+    // ==========================================
+    let map = null;
+    let currentMarker = null;
+    let tempPendingLatLng = null;
+    let dbRef = null;
+    let isFirebaseReady = false;
+
+    let currentSpot = {
+      lat: 25.037895,
+      lng: 121.494308,
+      note: '橋下外側',
+      parkedBy: 'Ellen',
+      updatedAt: Date.now()
+    };
+
+    function selectParkedBy(name) {
+      document.getElementById('inputParkedBy').value = name;
+    }
+
+    // ==========================================
+    // 4. 地圖初始化 (Leaflet + OpenStreetMap)
+    // ==========================================
+    function initMap() {
+      // 預設以橋下外側為中心，縮放層級 17
+      map = L.map('map', {
+        zoomControl: false
+      }).setView([25.037895, 121.494308], 17);
+
+      L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+      // OpenStreetMap 圖資
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+      }).addTo(map);
+
+      map.on('click', function(e) {
+        openSaveModalForCoords(e.latlng.lat, e.latlng.lng);
+      });
+
+      populatePresetUI();
+    }
+
+    // 產生自訂的大紅標記針 HTML Icon
+    function createRedPinIcon() {
+      return L.divIcon({
+        className: 'custom-red-pin',
+        html: `
+          <div class="pin-pulse"></div>
+          <div class="pin-core">
+            <span class="pin-icon">🚗</span>
+          </div>
+        `,
+        iconSize: [40, 40],
+        iconAnchor: [20, 38],
+        popupAnchor: [0, -36]
+      });
+    }
+
+    // ==========================================
+    // 5. 渲染與更新地圖上的車位標記
+    // ==========================================
+    function updateMapMarker(spot) {
+      if (!map) return;
+
+      if (!currentMarker) {
+        currentMarker = L.marker([spot.lat, spot.lng], {
+          icon: createRedPinIcon(),
+          title: spot.note || '車位標記'
+        }).addTo(map);
+      } else {
+        currentMarker.setLatLng([spot.lat, spot.lng]);
+      }
+
+      const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${spot.lat},${spot.lng}`;
+      const timeStr = formatDateTime(spot.updatedAt);
+      const timeRelative = getRelativeTime(spot.updatedAt);
+
+      const popupHtml = `
+        <div class="space-y-2 text-slate-900 min-w-[200px]">
+          <div class="flex items-center gap-1.5 font-bold text-[#3D4F40] text-sm pb-1 border-b border-slate-200">
+            <span>🚗 2502車位標記</span>
+          </div>
+          <div class="text-xs bg-[#F5F4F3] p-2 rounded-lg border border-[#D4D1CE] space-y-1">
+            <div><strong class="text-slate-500">備註：</strong>${escapeHtml(spot.note || '無備註')}</div>
+            <div><strong class="text-slate-500">停放人：</strong>${escapeHtml(spot.parkedBy || 'Ray')}</div>
+            <div><strong class="text-slate-500">更新時間：</strong>${timeStr} (${timeRelative})</div>
+          </div>
+          <a href="${navUrl}" target="_blank" rel="noopener noreferrer" 
+             class="block w-full text-center py-2 px-3 bg-[#5F7562] text-white rounded-lg font-bold text-xs shadow hover:bg-[#4E6351] transition">
+            🧭 開啟 Google 地圖導航
+          </a>
+        </div>
+      `;
+
+      currentMarker.bindPopup(popupHtml);
+      updateBottomCard(spot);
+    }
+
+    // 更新底部資訊卡片
+    function updateBottomCard(spot) {
+      const titleElem = document.getElementById('cardSpotTitle');
+      const noteElem = document.getElementById('cardNoteText');
+      const parkedByElem = document.getElementById('cardParkedByText');
+      const timeBadge = document.getElementById('cardTimeBadge');
+      const exactTimeElem = document.getElementById('cardExactTimeText');
+      const navBtn = document.getElementById('btnNavGoogle');
+
+      const matched = findMatchingPreset(spot.lat, spot.lng);
+      titleElem.textContent = matched ? matched.name : (spot.note || '已標記車位');
+      noteElem.textContent = spot.note || '無特別備註';
+      parkedByElem.textContent = spot.parkedBy || 'Ray';
+      timeBadge.textContent = getRelativeTime(spot.updatedAt);
+      exactTimeElem.textContent = formatDateTime(spot.updatedAt);
+      navBtn.href = `https://www.google.com/maps/dir/?api=1&destination=${spot.lat},${spot.lng}`;
+    }
+
+    // ==========================================
+    // 6. UI 互動與常用地點跳轉
+    // ==========================================
+    function populatePresetUI() {
+      const select = document.getElementById('presetSelect');
+      const pillsContainer = document.getElementById('quickPills');
+      const tagList = document.getElementById('quickTagList');
+
+      // Add "現在車子位置" pill first
+      const carPill = document.createElement('button');
+      carPill.className = 'flex-shrink-0 bg-[#EEF2EF] hover:bg-[#E2E8E3] text-[#3D4F40] border border-[#A9B7AA] text-xs font-black px-3.5 py-1.5 rounded-full shadow-sm backdrop-blur transition active:scale-95 flex items-center gap-1';
+      carPill.innerHTML = '🚗 現在車子位置';
+      carPill.onclick = () => {
+        jumpToCoords(currentSpot.lat, currentSpot.lng, '現在車子位置');
+        if (currentMarker) currentMarker.openPopup();
+      };
+      pillsContainer.appendChild(carPill);
+
+      PRESET_LOCATIONS.forEach(loc => {
+        // 下拉選單項目
+        const opt = document.createElement('option');
+        opt.value = `${loc.lat},${loc.lng}`;
+        opt.textContent = `📍 ${loc.name} (${loc.desc})`;
+        select.appendChild(opt);
+
+        // 浮動快捷滑動晶片
+        const pill = document.createElement('button');
+        pill.className = 'flex-shrink-0 bg-white hover:bg-[#F5F4F3] text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-full shadow-sm border border-[#D4D1CE] backdrop-blur transition active:scale-95';
+        pill.textContent = loc.name;
+        pill.onclick = () => jumpToCoords(loc.lat, loc.lng, loc.name);
+        pillsContainer.appendChild(pill);
+      });
+
+      // 下拉切換事件
+      select.addEventListener('change', function() {
+        if (!this.value) return;
+        if (this.value === 'CURRENT_CAR') {
+          jumpToCoords(currentSpot.lat, currentSpot.lng, '現在車子位置');
+          if (currentMarker) currentMarker.openPopup();
+          return;
+        }
+        const [lat, lng] = this.value.split(',').map(Number);
+        const matched = PRESET_LOCATIONS.find(p => p.lat === lat && p.lng === lng);
+        jumpToCoords(lat, lng, matched ? matched.name : '');
+      });
+
+      // 彈窗中的快速標籤
+      tagList.innerHTML = '';
+      PRESET_LOCATIONS.slice(0, 6).forEach(loc => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'text-xs bg-[#F5F4F3] hover:bg-[#EEF2EF] text-slate-800 px-2.5 py-1 rounded-xl border border-[#D4D1CE] transition active:scale-95 font-medium';
+        btn.textContent = loc.name;
+        btn.onclick = () => {
+          document.getElementById('inputNote').value = loc.name;
+        };
+        tagList.appendChild(btn);
+      });
+    }
+
+    function jumpToCoords(lat, lng, name) {
+      if (!map) return;
+      map.flyTo([lat, lng], 18, {
+        animate: true,
+        duration: 1.2
+      });
+      showToast(`已聚焦至：${name || '選定位置'}`);
+    }
+
+    // ==========================================
+    // 7. 標記與儲存彈窗處理
+    // ==========================================
+    function openSaveModalForCoords(lat, lng) {
+      tempPendingLatLng = { lat, lng };
+      document.getElementById('modalCoordsText').textContent = `座標：${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+
+      const matched = findMatchingPreset(lat, lng);
+      const inputNote = document.getElementById('inputNote');
+      if (matched) {
+        inputNote.value = matched.name;
+      }
+
+      const savedUser = localStorage.getItem('FAMILY_PARKING_USER_NAME') || 'Ray';
+      document.getElementById('inputParkedBy').value = savedUser;
+
+      document.getElementById('saveModal').classList.remove('hidden');
+    }
+
+    function closeSaveModal() {
+      document.getElementById('saveModal').classList.add('hidden');
+      tempPendingLatLng = null;
+    }
+
+    async function handleConfirmSave() {
+      if (!tempPendingLatLng) return;
+
+      const note = document.getElementById('inputNote').value.trim() || '車位標記';
+      const parkedBy = document.getElementById('inputParkedBy').value.trim() || 'Ray';
+
+      localStorage.setItem('FAMILY_PARKING_USER_NAME', parkedBy);
+
+      const spotData = {
+        lat: tempPendingLatLng.lat,
+        lng: tempPendingLatLng.lng,
+        note: note,
+        parkedBy: parkedBy,
+        updatedAt: Date.now()
+      };
+
+      if (isFirebaseReady && dbRef) {
+        try {
+          await dbRef.set(spotData);
+          showToast('✅ 已同步至 2502 車位紀錄！');
+        } catch (err) {
+          console.error('Firebase save error:', err);
+          showToast('⚠️ Firebase 寫入失敗，已儲存至本地備用');
+        }
+      } else {
+        showToast('💾 已儲存至本地備用模式');
+      }
+
+      currentSpot = spotData;
+      localStorage.setItem('FAMILY_PARKING_LOCAL_SPOT', JSON.stringify(spotData));
+      updateMapMarker(spotData);
+      closeSaveModal();
+
+      if (currentMarker) {
+        currentMarker.openPopup();
+      }
+    }
+
+    // ==========================================
+    // 8. Firebase Realtime Database 監聽與同步
+    // ==========================================
+    function setupFirebase() {
+      const syncStatus = document.getElementById('syncStatus');
+
+      if (!firebaseConfig.apiKey || firebaseConfig.apiKey.includes('YOUR_API_KEY')) {
+        syncStatus.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span><span>本地就緒 (點齒輪設定 Firebase)</span>';
+        loadFromLocalStorage();
+        return;
+      }
+
+      try {
+        if (!firebase.apps.length) {
+          firebase.initializeApp(firebaseConfig);
+        }
+        const database = firebase.database();
+        dbRef = database.ref('family_parking_spot');
+
+        dbRef.on('value', (snapshot) => {
+          const val = snapshot.val();
+          if (val && val.lat && val.lng) {
+            currentSpot = val;
+            updateMapMarker(currentSpot);
+            syncStatus.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 inline-block animate-pulse"></span><span>雲端即時同步中</span>';
+          }
+        }, (error) => {
+          console.warn('Firebase read error:', error);
+          syncStatus.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span><span>連線受限 (使用本地備份)</span>';
+          loadFromLocalStorage();
+        });
+
+        isFirebaseReady = true;
+      } catch (e) {
+        console.error('Firebase init error:', e);
+        syncStatus.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span><span>本地模式</span>';
+        loadFromLocalStorage();
+      }
+    }
+
+    function loadFromLocalStorage() {
+      try {
+        const local = localStorage.getItem('FAMILY_PARKING_LOCAL_SPOT');
+        if (local) {
+          currentSpot = JSON.parse(local);
+        }
+      } catch(e) {}
+      updateMapMarker(currentSpot);
+    }
+
+    // ==========================================
+    // 9. 輔助函式
+    // ==========================================
+    function findMatchingPreset(lat, lng) {
+      return PRESET_LOCATIONS.find(loc => {
+        const dist = getDistance(lat, lng, loc.lat, loc.lng);
+        return dist < 45;
+      });
+    }
+
+    function getDistance(lat1, lon1, lat2, lon2) {
+      const R = 6371e3;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon/2) * Math.sin(dLon/2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    }
+
+    function formatDateTime(ts) {
+      if (!ts) return '--';
+      const d = new Date(ts);
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}/${pad(d.getMonth()+1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function getRelativeTime(ts) {
+      if (!ts) return '--';
+      const diff = Math.floor((Date.now() - ts) / 1000);
+      if (diff < 60) return '剛剛';
+      if (diff < 3600) return `${Math.floor(diff / 60)} 分鐘前`;
+      if (diff < 86400) return `${Math.floor(diff / 3600)} 小時前`;
+      return `${Math.floor(diff / 86400)} 天前`;
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg) {
+      const hint = document.getElementById('mapHint');
+      hint.textContent = msg;
+      hint.style.opacity = '1';
+      setTimeout(() => {
+        hint.textContent = '💡 點擊地圖任意位置即可標記車位';
+      }, 3500);
+    }
+
+    // ==========================================
+    // 10. 事件綁定與啟動
+    // ==========================================
+    window.addEventListener('DOMContentLoaded', () => {
+      initMap();
+      setupFirebase();
+
+      document.getElementById('btnLocateMe').addEventListener('click', () => {
+        if (!navigator.geolocation) {
+          alert('您的瀏覽器不支援 GPS 定位');
+          return;
+        }
+        showToast('📡 正在定位您的目前位置...');
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const { latitude, longitude } = pos.coords;
+            map.flyTo([latitude, longitude], 18);
+            showToast('📍 已定位至您的目前位置');
+          },
+          (err) => {
+            alert('無法取得定位，請確認已允許瀏覽器定位權限');
+          },
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      });
+
+      document.getElementById('btnFocusCurrent').addEventListener('click', () => {
+        if (currentSpot && currentSpot.lat && map) {
+          map.flyTo([currentSpot.lat, currentSpot.lng], 18);
+          if (currentMarker) currentMarker.openPopup();
+        }
+      });
+
+      document.getElementById('btnConfirmSave').addEventListener('click', handleConfirmSave);
+      document.getElementById('btnCancelSave').addEventListener('click', closeSaveModal);
+      document.getElementById('btnCloseModal').addEventListener('click', closeSaveModal);
+
+      const configModal = document.getElementById('configModal');
+      document.getElementById('btnOpenConfig').addEventListener('click', () => {
+        document.getElementById('cfgDatabaseURL').value = firebaseConfig.databaseURL || '';
+        document.getElementById('cfgApiKey').value = firebaseConfig.apiKey || '';
+        document.getElementById('cfgProjectId').value = firebaseConfig.projectId || '';
+        configModal.classList.remove('hidden');
+      });
+      document.getElementById('btnCloseConfigModal').addEventListener('click', () => configModal.classList.add('hidden'));
+
+      document.getElementById('btnSaveConfig').addEventListener('click', () => {
+        const dbUrl = document.getElementById('cfgDatabaseURL').value.trim();
+        const apiKey = document.getElementById('cfgApiKey').value.trim();
+        const projId = document.getElementById('cfgProjectId').value.trim();
+
+        if (dbUrl && apiKey) {
+          firebaseConfig.databaseURL = dbUrl;
+          firebaseConfig.apiKey = apiKey;
+          firebaseConfig.projectId = projId;
+          localStorage.setItem('FAMILY_PARKING_FIREBASE_CONFIG', JSON.stringify(firebaseConfig));
+          alert('Firebase 設定已儲存，網頁將自動重新整理以套用新連線');
+          window.location.reload();
+        } else {
+          alert('請至少填寫 databaseURL 與 apiKey');
+        }
+      });
+
+      document.getElementById('btnResetDefaultConfig').addEventListener('click', () => {
+        localStorage.removeItem('FAMILY_PARKING_FIREBASE_CONFIG');
+        alert('已切換為本地備用模式');
+        window.location.reload();
+      });
+    });
+  </script>
+</body>
+</html>
