@@ -110,6 +110,17 @@
       line-height: 1.5 !important;
       color: #27272a !important;
     }
+    .leaflet-popup-content a {
+      text-decoration: none !important;
+      color: #ffffff !important;
+    }
+    /* 自訂常用區域標記標籤 */
+    .custom-preset-label {
+      display: flex !important;
+      align-items: center;
+      justify-content: center;
+      overflow: visible !important;
+    }
   </style>
 </head>
 <body class="bg-[#F6F5F4] text-slate-900 flex flex-col h-full overflow-hidden select-none">
@@ -385,6 +396,8 @@
     // ==========================================
     // 4. 地圖初始化 (Leaflet + OpenStreetMap)
     // ==========================================
+    let presetLayerGroup = null;
+
     function initMap() {
       // 預設以橋下外側為中心，縮放層級 17
       map = L.map('map', {
@@ -399,11 +412,78 @@
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
       }).addTo(map);
 
+      presetLayerGroup = L.layerGroup().addTo(map);
+
       map.on('click', function(e) {
         openSaveModalForCoords(e.latlng.lat, e.latlng.lng);
       });
 
+      // 修正手機初次載入地圖破圖問題
+      setTimeout(function() {
+        if (map) map.invalidateSize();
+      }, 200);
+      window.addEventListener('resize', function() {
+        if (map) map.invalidateSize();
+      });
+      window.addEventListener('orientationchange', function() {
+        if (map) map.invalidateSize();
+      });
+
       populatePresetUI();
+      renderPresetMarkersOnMap();
+    }
+
+    // 在地圖上直接標示所有常用區域標籤
+    function renderPresetMarkersOnMap() {
+      if (!map || !presetLayerGroup) return;
+      presetLayerGroup.clearLayers();
+
+      PRESET_LOCATIONS.forEach(function(preset) {
+        const icon = L.divIcon({
+          className: 'custom-preset-label',
+          html: `
+            <div class="group relative flex flex-col items-center justify-center cursor-pointer select-none">
+              <div class="px-2.5 py-1.5 bg-white text-slate-800 border border-[#D4D1CE] shadow-md font-semibold rounded-full text-xs whitespace-nowrap flex items-center gap-1.5 backdrop-blur-md hover:scale-105 transition">
+                <span class="w-2.5 h-2.5 rounded-full bg-[#A9B7AA]"></span>
+                <span class="leading-none">${preset.name}</span>
+              </div>
+              <div class="w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-t-[5px] border-t-[#D4D1CE] -mt-[1px]"></div>
+            </div>
+          `,
+          iconSize: [110, 36],
+          iconAnchor: [55, 30],
+          popupAnchor: [0, -32]
+        });
+
+        const marker = L.marker([preset.lat, preset.lng], { icon: icon });
+        const presetNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${preset.lat},${preset.lng}`;
+
+        const popupContent = `
+          <div class="space-y-2 text-slate-900 min-w-[210px]">
+            <div class="font-extrabold text-slate-900 text-sm flex items-center gap-1 border-b border-slate-200 pb-1.5">
+              <span>📍 ${escapeHtml(preset.name)}</span>
+            </div>
+            <p class="text-xs text-slate-600">${escapeHtml(preset.desc || '常用停車區域')}</p>
+            <div class="flex flex-col gap-1.5 pt-1">
+              <button onclick="openSaveModalForCoords(${preset.lat}, ${preset.lng})" 
+                class="w-full py-2 bg-[#5F7562] hover:bg-[#4E6351] active:scale-95 text-white rounded-xl font-extrabold text-xs shadow-md transition text-center cursor-pointer">
+                🅿️ 設為車子停在這 (停這裡)
+              </button>
+              <a href="${presetNavUrl}" target="_blank" rel="noopener noreferrer" 
+                style="color: #ffffff !important; text-decoration: none !important;"
+                class="w-full py-1.5 bg-[#4A5D4D] hover:bg-[#38473B] text-white rounded-xl font-bold text-xs transition text-center block">
+                🧭 Google 導航至此處
+              </a>
+            </div>
+          </div>
+        `;
+
+        marker.bindPopup(popupContent);
+        marker.on('click', function(e) {
+          L.DomEvent.stopPropagation(e);
+        });
+        presetLayerGroup.addLayer(marker);
+      });
     }
 
     // 產生自訂的大紅標記針 HTML Icon
