@@ -338,17 +338,17 @@
     // 1. 預設常用地點定義 (11 個核心區域座標)
     // ==========================================
     const PRESET_LOCATIONS = [
-      { id: 'bridge-outer', name: '橋下外側', lat: 25.037895, lng: 121.494308, desc: '華江橋下外側車道' },
-      { id: 'bridge-inner', name: '橋下內側', lat: 25.037905, lng: 121.494101, desc: '橋下遮雨內側區域' },
-      { id: 'embankment', name: '堤外停車場', lat: 25.039051, lng: 121.495775, desc: '水門河濱堤外停車區' },
-      { id: 'y-fork-right', name: 'Y字路右側', lat: 25.039286, lng: 121.496947, desc: '分岔路右側路緣' },
-      { id: 'y-fork-left', name: 'Y字路左側', lat: 25.039308, lng: 121.496485, desc: '分岔路左側路緣' },
-      { id: 'surface-parking', name: '平面停車場', lat: 25.038650, lng: 121.496809, desc: '平面開放車位' },
-      { id: 'huanhe-south-right', name: '環河南路右側', lat: 25.035159, lng: 121.493945, desc: '環河南路南向右側' },
-      { id: 'huanhe-south-left', name: '環河南路左側', lat: 25.035063, lng: 121.494112, desc: '環河南路左側' },
-      { id: 'yellow-line-zone', name: '黃線區', lat: 25.035593, lng: 121.493326, desc: '特定時段臨停區' },
-      { id: 'paid-parking-1', name: 'Times 和平西路停車場', lat: 25.034498, lng: 121.493043, desc: 'Times 和平西路收費停車場' },
-      { id: 'paid-parking-2', name: '華江橋下雙層停車場', lat: 25.035451, lng: 121.491509, desc: '華江橋下雙層收費停車場' }
+      { id: 'bridge-outer', name: '橋下外側', lat: 25.037759, lng: 121.493916, desc: '華江橋下/外側車道臨停與停車格' },
+      { id: 'bridge-inner', name: '橋下內側', lat: 25.037444, lng: 121.493306, desc: '華江橋下遮雨內側區域' },
+      { id: 'embankment', name: '堤外停車場', lat: 25.039051, lng: 121.495775, desc: '水門河濱堤外廣大停車空間' },
+      { id: 'y-fork-right', name: 'Y字路右側', lat: 25.039380, lng: 121.497150, desc: '分岔路右側路緣' },
+      { id: 'y-fork-left', name: 'Y字路左側', lat: 25.039200, lng: 121.496350, desc: '分岔路左側路緣' },
+      { id: 'surface-parking', name: '平面停車場', lat: 25.038650, lng: 121.496809, desc: '開放式公有/私有平面停車格' },
+      { id: 'huanhe-south-even', name: '環河南路雙數', lat: 25.035160, lng: 121.493946, desc: '環河南路雙數號側路段' },
+      { id: 'huanhe-south-odd', name: '環河南路單數', lat: 25.034798, lng: 121.493868, desc: '環河南路單數號側路段' },
+      { id: 'yellow-line-zone', name: '黃線區', lat: 25.035800, lng: 121.493200, desc: '特定時段臨停車位 (注意標誌時段)' },
+      { id: 'paid-parking-1', name: 'Times 和平西路停車場', lat: 25.034498, lng: 121.493043, desc: 'Times 收費停車場 (和平西路三段)' },
+      { id: 'paid-parking-2', name: '華江橋下雙層停車場', lat: 25.035451, lng: 121.491509, desc: '華江橋下雙層機械/平面停車場' }
     ];
 
     // ==========================================
@@ -359,9 +359,9 @@
       authDomain: "family-parking.firebaseapp.com",
       databaseURL: "[https://car-8cf88-default-rtdb.firebaseio.com](https://car-8cf88-default-rtdb.firebaseio.com)",
       projectId: "family-parking",
-      storageBucket: "YOUR_PROJECT_ID.appspot.com",
-      messagingSenderId: "YOUR_SENDER_ID",
-      appId: "YOUR_APP_ID"
+      storageBucket: "car-8cf88.appspot.com",
+      messagingSenderId: "1234567890",
+      appId: "1:1234567890:web:abcdef"
     };
 
     // 支援從 localStorage 載入使用者自行填寫的 Firebase Config
@@ -465,7 +465,7 @@
             </div>
             <p class="text-xs text-slate-600">${escapeHtml(preset.desc || '常用停車區域')}</p>
             <div class="flex flex-col gap-1.5 pt-1">
-              <button onclick="openSaveModalForCoords(${preset.lat}, ${preset.lng})" 
+              <button onclick="openSaveModalForCoords(${preset.lat}, ${preset.lng}, '${escapeHtml(preset.name)}')" 
                 class="w-full py-2 bg-[#5F7562] hover:bg-[#4E6351] active:scale-95 text-white rounded-xl font-extrabold text-xs shadow-md transition text-center cursor-pointer">
                 🅿️ 設為車子停在這 (停這裡)
               </button>
@@ -552,8 +552,8 @@
       const navBtn = document.getElementById('btnNavGoogle');
 
       const matched = findMatchingPreset(spot.lat, spot.lng);
-      titleElem.textContent = matched ? matched.name : (spot.note || '已標記車位');
-      noteElem.textContent = spot.note || '無特別備註';
+      titleElem.textContent = spot.note || (matched ? matched.name : '已標記車位');
+      noteElem.textContent = spot.note || (matched ? matched.name : '無特別備註');
       parkedByElem.textContent = spot.parkedBy || 'Ray';
       timeBadge.textContent = getRelativeTime(spot.updatedAt);
       exactTimeElem.textContent = formatDateTime(spot.updatedAt);
@@ -608,13 +608,17 @@
 
       // 彈窗中的快速標籤
       tagList.innerHTML = '';
-      PRESET_LOCATIONS.slice(0, 6).forEach(loc => {
+      PRESET_LOCATIONS.slice(0, 8).forEach(loc => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'text-xs bg-[#F5F4F3] hover:bg-[#EEF2EF] text-slate-800 px-2.5 py-1 rounded-xl border border-[#D4D1CE] transition active:scale-95 font-medium';
         btn.textContent = loc.name;
         btn.onclick = () => {
           document.getElementById('inputNote').value = loc.name;
+          if (tempPendingLatLng) {
+            tempPendingLatLng = { lat: loc.lat, lng: loc.lng };
+            document.getElementById('modalCoordsText').textContent = `座標：${loc.lat.toFixed(6)}, ${loc.lng.toFixed(6)}`;
+          }
         };
         tagList.appendChild(btn);
       });
@@ -632,14 +636,18 @@
     // ==========================================
     // 7. 標記與儲存彈窗處理
     // ==========================================
-    function openSaveModalForCoords(lat, lng) {
+    function openSaveModalForCoords(lat, lng, presetName) {
       tempPendingLatLng = { lat, lng };
       document.getElementById('modalCoordsText').textContent = `座標：${lat.toFixed(6)}, ${lng.toFixed(6)}`;
 
-      const matched = findMatchingPreset(lat, lng);
       const inputNote = document.getElementById('inputNote');
-      if (matched) {
-        inputNote.value = matched.name;
+      if (presetName) {
+        inputNote.value = presetName;
+      } else {
+        const matched = findMatchingPreset(lat, lng);
+        if (matched) {
+          inputNote.value = matched.name;
+        }
       }
 
       const savedUser = localStorage.getItem('FAMILY_PARKING_USER_NAME') || 'Ray';
@@ -745,10 +753,17 @@
     // 9. 輔助函式
     // ==========================================
     function findMatchingPreset(lat, lng) {
-      return PRESET_LOCATIONS.find(loc => {
+      let closest = null;
+      let minDistance = 45;
+      for (let i = 0; i < PRESET_LOCATIONS.length; i++) {
+        const loc = PRESET_LOCATIONS[i];
         const dist = getDistance(lat, lng, loc.lat, loc.lng);
-        return dist < 45;
-      });
+        if (dist < minDistance) {
+          minDistance = dist;
+          closest = loc;
+        }
+      }
+      return closest;
     }
 
     function getDistance(lat1, lon1, lat2, lon2) {
